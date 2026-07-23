@@ -20,13 +20,50 @@
 """
 from __future__ import annotations
 
+import os
 import sys
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QApplication
 
 from app.utils import load_stylesheet, apply_app_icon
+
+
+def _crash_log_path() -> Path:
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).parent
+    else:
+        base = Path(__file__).resolve().parent
+    return base / "SerialTool_crash.log"
+
+
+def _global_excepthook(exc_type, exc_value, exc_tb):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    entry = f"\n{'='*60}\n[{ts}] Unhandled Exception\n{'='*60}\n{tb_text}\n"
+    try:
+        with open(_crash_log_path(), "a", encoding="utf-8") as f:
+            f.write(entry)
+    except OSError:
+        pass
+    sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+
+sys.excepthook = _global_excepthook
+
+
+def _thread_excepthook(args):
+    if args.exc_type is SystemExit:
+        return
+    _global_excepthook(args.exc_type, args.exc_value, args.exc_traceback)
+
+
+threading.excepthook = _thread_excepthook
 
 
 def _pick_mode() -> str:

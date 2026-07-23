@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .window import SerialToolWindow
+from .flash_panel import FlashToolPanel
 from .constants import APP_NAME, APP_VERSION
 from .i18n import t
 
@@ -68,7 +69,9 @@ class MainShell(QMainWindow):
         self.tabs.tabBarDoubleClicked.connect(self._on_tab_double_clicked)
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
-        # 右上角"+"按钮：新建标签
+        # 右上角"+"按钮：新建串口会话标签
+        # 注："固件烧录"入口已迁移至每个串口 Tab 的"工具"菜单（Ctrl+Shift+F），
+        #     不再在这里放 🔥 按钮，保持 corner 区域清爽
         corner = QWidget()
         cl = QHBoxLayout(corner)
         cl.setContentsMargins(2, 6, 8, 2)
@@ -210,6 +213,55 @@ class MainShell(QMainWindow):
         self.tabs.setCurrentIndex(idx)
         return session
 
+    def new_flash_tab(self) -> FlashToolPanel:
+        """新建一个固件烧录标签页。
+
+        设计要点：
+            - 同类 Tab 最多一个即可（避免两个烧录面板同时调用 dldtool.exe 冲突）
+            - 如果已存在，直接切换过去而不是再创建
+            - 把 _release_port_for_flash 作为回调传入，烧录开始前自动
+              断开所有占用该 COM 口的串口 Tab
+        """
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, FlashToolPanel):
+                self.tabs.setCurrentIndex(i)
+                return w
+
+        panel = FlashToolPanel(release_port_cb=self._release_port_for_flash)
+        idx = self.tabs.addTab(panel, "🔥 " + t("flash.tab.title"))
+        self._install_close_button(idx)
+        self.tabs.setCurrentIndex(idx)
+        return panel
+
+    def _release_port_for_flash(self, com_port: str) -> None:
+        """烧录前回调：断开所有占用 com_port 的串口 Tab。
+
+        dldtool.exe 要独占 COM 口，若此时串口工具还连着同一端口，
+        烧录会直接失败（PermissionError / Access Denied）。
+        这里遍历全部 SerialToolWindow 类型的 Tab，把 ``ser.port`` 等于
+        目标口的全部主动 disconnect。
+        """
+        if not com_port:
+            return
+        target = com_port.strip().upper()
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if not isinstance(w, SerialToolWindow):
+                continue
+            ser = getattr(w, "ser", None)
+            if ser is None or not getattr(ser, "is_open", False):
+                continue
+            try:
+                cur_port = str(ser.port).upper()
+            except Exception:
+                continue
+            if cur_port == target:
+                try:
+                    w._toggle_connection()
+                except Exception:
+                    pass
+
     def _install_close_button(self, index: int) -> None:
         """给指定 Tab 在右侧装一个自定义"✕"关闭按钮。
 
@@ -253,24 +305,40 @@ class MainShell(QMainWindow):
             - 但同一时刻 Shell 顶部只能挂一个；切换标签时必须"摘下"旧的、"挂上"新的
             - setParent(None) 会把 widget 从原布局中拆下，但不销毁；下一次 addWidget 即可复用
             - 不能 deleteLater()，否则切回原标签时菜单就没了
+            - 若切到非 SerialToolWindow 类型（如 FlashToolPanel），不能让菜单栏"消失"，
+              否则用户会觉得烧录 Tab 把菜单栏"覆盖"了；此时退化为使用任一
+              SerialToolWindow 的菜单栏撑住顶部布局，保证菜单常驻
         """
         if index < 0:
             return
         w = self.tabs.widget(index)
-        if not isinstance(w, SerialToolWindow):
+        # 决定"应当挂载"的菜单栏来源：
+        #   - 若当前 Tab 是 SerialToolWindow，用它自己的
+        #   - 若是 FlashToolPanel 等非串口 Tab，回退到第一个 SerialToolWindow 的菜单栏
+        target_session: SerialToolWindow | None = None
+        if isinstance(w, SerialToolWindow):
+            target_session = w
+        else:
+            for i in range(self.tabs.count()):
+                cand = self.tabs.widget(i)
+                if isinstance(cand, SerialToolWindow):
+                    target_session = cand
+                    break
+        target_menu = getattr(target_session, "_menu_bar", None) if target_session else None
+        # 如果目标菜单栏与当前挂载的是同一个，无需重复挂载
+        if target_menu is self._current_menu_bar and target_menu is not None:
             return
-        # 移除上一个菜单栏（解除父子关系，但不销毁实例）
+        # 先摘下旧菜单
         if self._current_menu_bar is not None:
             self._menu_layout.removeWidget(self._current_menu_bar)
             self._current_menu_bar.setParent(None)
             self._current_menu_bar = None
-        # 拿到当前 Tab 自带的菜单栏并挂入 Shell 顶部
-        menu_bar = getattr(w, "_menu_bar", None)
-        if menu_bar is not None:
-            menu_bar.setParent(self._menu_holder)
-            menu_bar.setVisible(True)
-            self._menu_layout.addWidget(menu_bar)
-            self._current_menu_bar = menu_bar
+        # 挂上新菜单（若有）
+        if target_menu is not None:
+            target_menu.setParent(self._menu_holder)
+            target_menu.setVisible(True)
+            self._menu_layout.addWidget(target_menu)
+            self._current_menu_bar = target_menu
 
     def _on_tab_close_requested(self, index: int) -> None:
         if self.tabs.count() <= 1:
@@ -292,8 +360,23 @@ class MainShell(QMainWindow):
                 w._toggle_connection()  # 主动断开
             except Exception:
                 pass
+        elif isinstance(w, FlashToolPanel) and getattr(w, "_worker", None) is not None:
+            ret = QMessageBox.question(
+                self, "关闭烧录标签",
+                "当前正在烧录，确定要终止并关闭吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ret != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                w._on_stop()
+                if w._worker is not None:
+                    w._worker.wait(3000)
+            except Exception:
+                pass
         self.tabs.removeTab(index)
-        if isinstance(w, SerialToolWindow):
+        if isinstance(w, (SerialToolWindow, FlashToolPanel)):
             w.deleteLater()
 
     def _close_current_tab(self) -> None:

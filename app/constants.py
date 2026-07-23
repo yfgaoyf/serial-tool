@@ -16,7 +16,7 @@ from __future__ import annotations
 # 修改历史按"由新到旧"排列，最新版本永远位于第一个元素。
 # ============================================================
 APP_NAME = "Serial Tool"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 APP_AUTHOR = "高艳峰"
 
 # 功能描述：存放 i18n key，About 对话框通过 t() 渲染
@@ -39,6 +39,12 @@ APP_FEATURES: list[str] = [
 # 修改历史：(版本号, 发布日期, [变更条目 i18n key])
 # 教学要点：条目文案通过 i18n 渲染（key 命名：changelog.v<ver>.n<idx>）
 APP_CHANGELOG: list[tuple[str, str, list[str]]] = [
+    ("1.3.2", "2026-05-13", [
+        "changelog.v132.n1",
+        "changelog.v132.n2",
+        "changelog.v132.n3",
+        "changelog.v132.n4",
+    ]),
     ("1.3.1", "2026-05-12", [
         "changelog.v131.n1",
         "changelog.v131.n2",

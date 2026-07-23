@@ -357,6 +357,37 @@ class SerialToolWindow(QMainWindow):
         act_refresh.triggered.connect(self._refresh_ports)
         m_tool.addAction(act_refresh)
 
+        # —— 固件烧录入口：通过 MainShell 打开/切换到烧录 Tab —— 
+        # 说明：SerialToolWindow 可能独立运行（非嵌入 Shell 模式），
+        #       此时 _open_flash_tab 会弹提示而不崩；所以菜单项永远可见。
+        m_tool.addSeparator()
+        m_flash = m_tool.addMenu(t("menu.tool.flash_group"))
+        act_flash = QAction(t("menu.tool.flash"), self)
+        act_flash.setShortcut("Ctrl+Shift+F")
+        act_flash.triggered.connect(self._open_flash_tab)
+        m_flash.addAction(act_flash)
+        m_flash.addSeparator()
+        # 4 个独立配置入口，和 FlashToolPanel.open_xxx_dialog 一一对应
+        act_cfg_targets = QAction(t("menu.tool.flash_cfg_targets"), self)
+        act_cfg_targets.triggered.connect(
+            lambda: self._open_flash_config_dialog("open_targets_dialog"))
+        m_flash.addAction(act_cfg_targets)
+
+        act_cfg_addrs = QAction(t("menu.tool.flash_cfg_addresses"), self)
+        act_cfg_addrs.triggered.connect(
+            lambda: self._open_flash_config_dialog("open_addresses_dialog"))
+        m_flash.addAction(act_cfg_addrs)
+
+        act_cfg_options = QAction(t("menu.tool.flash_cfg_options"), self)
+        act_cfg_options.triggered.connect(
+            lambda: self._open_flash_config_dialog("open_options_dialog"))
+        m_flash.addAction(act_cfg_options)
+
+        act_cfg_factory = QAction(t("menu.tool.flash_cfg_factory"), self)
+        act_cfg_factory.triggered.connect(
+            lambda: self._open_flash_config_dialog("open_factory_dialog"))
+        m_flash.addAction(act_cfg_factory)
+
         # —— 帮助菜单 ——
         m_help = bar.addMenu(t("menu.help"))
         act_shortcut = QAction(t("menu.help.shortcuts"), self)
@@ -2051,6 +2082,60 @@ class SerialToolWindow(QMainWindow):
         return bar
 
     # ---------------------------------------------------------------- 业务
+    def _open_flash_tab(self) -> None:
+        """打开或切换到"固件烧录"标签页。
+
+        设计要点：
+            - 嵌入 MainShell 的模式下，沿 parent 链向上找到 MainShell 实例，
+              调用其 ``new_flash_tab()``；该方法内部保证同类 Tab 只存在一份
+            - 独立窗口（非嵌入）模式下无法打开烧录面板，弹提示说明需启动主程序
+            - 用鸭子类型（hasattr）判断而不是 isinstance，避免循环 import
+        """
+        parent = self.parent()
+        while parent is not None:
+            if hasattr(parent, "new_flash_tab"):
+                parent.new_flash_tab()
+                return
+            parent = parent.parent() if hasattr(parent, "parent") else None
+        # 独立窗口模式（非 Shell 嵌入）兜底提示
+        QMessageBox.information(
+            self,
+            t("common.info"),
+            t("flash.msg.need_main_window"),
+        )
+
+    def _open_flash_config_dialog(self, method_name: str = "open_targets_dialog") -> None:
+        """打开烧录面板的某个"配置"对话框。
+
+        参数：
+            method_name: FlashToolPanel 上要调用的方法名，取值范围：
+                open_targets_dialog / open_options_dialog /
+                open_addresses_dialog / open_factory_dialog
+
+        若当前还没有烧录 Tab，会先通过 MainShell 创建一个再让它弹对话框。
+        用字符串方法名 + getattr 派发，避免 window.py 直接 import flash_panel
+        导致循环依赖。
+        """
+        parent = self.parent()
+        shell = None
+        while parent is not None:
+            if hasattr(parent, "new_flash_tab"):
+                shell = parent
+                break
+            parent = parent.parent() if hasattr(parent, "parent") else None
+        if shell is None:
+            QMessageBox.information(
+                self, t("common.info"),
+                t("flash.msg.need_main_window"))
+            return
+        panel = shell.new_flash_tab()
+        fn = getattr(panel, method_name, None)
+        if callable(fn):
+            fn()
+        elif hasattr(panel, "open_config_dialog"):
+            # 兜底：方法名拼错/旧版本，走兼容别名
+            panel.open_config_dialog()
+
     def _refresh_ports(self) -> None:
         self.cb_port.clear()
         ports = serial.tools.list_ports.comports()

@@ -18,6 +18,10 @@ serial_datas, serial_binaries, serial_hidden = collect_all('serial')
 datas = [
     ('styles/apple.qss', 'styles'),
     ('assets/serial.ico', 'assets'),
+    # 固件烧录工具：打包进 _MEIPASS/tools，运行时若 exe 同目录
+    # 存在 tools/ 则优先使用外置版本（详见 app/flash_panel.py::_tools_dir）
+    ('tools/dldtool.exe', 'tools'),
+    ('tools/programmer1700_dual.bin', 'tools'),
 ] + serial_datas
 
 hiddenimports = list(set([

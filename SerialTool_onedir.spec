@@ -32,6 +32,9 @@ serial_datas, serial_binaries, serial_hidden = collect_all('serial')
 datas = [
     ('styles/apple.qss', 'styles'),
     ('assets/serial.ico', 'assets'),
+    # 固件烧录工具，onedir 模式下释放到 dist/SerialTool/tools/
+    ('tools/dldtool.exe', 'tools'),
+    ('tools/programmer1700_dual.bin', 'tools'),
 ] + serial_datas
 
 hiddenimports = list(set([
